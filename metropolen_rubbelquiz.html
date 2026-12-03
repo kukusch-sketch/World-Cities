@@ -1,0 +1,692 @@
+<!DOCTYPE html>
+<html lang="de" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Metropolen-Rubbelquiz</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts: Inter -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background: radial-gradient(circle at top, #1e293b 0%, #0f172a 100%);
+            min-height: 100vh;
+            color: #f8fafc;
+        }
+
+        /* Verhindert Scrollen beim Rubbeln auf Touch-Geräten */
+        #scratch-canvas {
+            touch-action: none;
+            cursor: crosshair;
+            transition: opacity 0.6s ease-out;
+        }
+
+        .canvas-disabled {
+            pointer-events: none;
+            cursor: default !important;
+        }
+
+        /* Sanfte Einblend-Animationen */
+        @keyframes fadeInScale {
+            from {
+                opacity: 0;
+                transform: scale(0.96) translateY(8px);
+            }
+            to {
+                opacity: 1;
+                transform: scale(1) translateY(0);
+            }
+        }
+
+        .animate-fade-in {
+            animation: fadeInScale 0.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+        }
+    </style>
+</head>
+<body class="flex flex-col items-center justify-center p-4 sm:p-6">
+
+    <!-- Hauptcontainer -->
+    <main class="w-full max-w-xl bg-slate-900/80 backdrop-blur-xl border border-slate-700/60 rounded-3xl shadow-2xl overflow-hidden">
+        
+        <!-- Header: Titel, Fortschritt & Punktestand -->
+        <header class="px-6 py-4 bg-slate-800/60 border-b border-slate-700/60 flex items-center justify-between">
+            <div>
+                <h1 class="text-xl sm:text-2xl font-extrabold tracking-tight bg-gradient-to-r from-amber-300 via-yellow-400 to-orange-400 bg-clip-text text-transparent">
+                    Metropolen-Rubbelquiz
+                </h1>
+                <p id="round-indicator" class="text-xs sm:text-sm text-slate-400 font-medium mt-0.5">
+                    Bild 1 von 5
+                </p>
+            </div>
+            <div class="text-right bg-slate-900/90 px-4 py-2 rounded-2xl border border-slate-700/80 shadow-inner">
+                <span class="block text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Punktestand</span>
+                <span id="total-score" class="text-lg sm:text-xl font-bold text-amber-400">0</span>
+            </div>
+        </header>
+
+        <!-- Fortschrittsbalken -->
+        <div class="w-full h-1.5 bg-slate-800">
+            <div id="progress-bar" class="h-full bg-gradient-to-r from-amber-400 to-orange-500 transition-all duration-500" style="width: 20%;"></div>
+        </div>
+
+        <!-- SPIELBEREICH -->
+        <section id="game-screen" class="p-5 sm:p-6 space-y-5">
+            
+            <!-- Info-Leiste über dem Bild -->
+            <div class="flex items-center justify-between text-sm">
+                <div class="flex items-center gap-2 bg-slate-800/80 px-3 py-1.5 rounded-xl border border-slate-700/60">
+                    <span class="text-slate-400">Freigerubbelt:</span>
+                    <span id="scratch-percent" class="font-bold text-sky-400">0%</span>
+                </div>
+                <div class="text-xs sm:text-sm text-slate-400">
+                    Möglicher Gewinn: <span id="potential-points" class="font-semibold text-emerald-400">+1000</span> Pkt.
+                </div>
+            </div>
+
+            <!-- Rubbel-Container (Bild liegt HINTER dem Canvas, um CORS-Probleme zu vermeiden) -->
+            <div id="scratch-container" class="relative w-full aspect-[4/3] max-h-[360px] mx-auto rounded-2xl overflow-hidden bg-slate-800 border-2 border-slate-700/80 shadow-lg select-none">
+                <!-- Versteckte Skyline -->
+                <img id="city-image" src="" alt="Skyline einer Metropole" referrerpolicy="no-referrer" class="absolute inset-0 w-full h-full object-cover object-center opacity-0" />
+                
+                <!-- Frostige Eiskristall-Rubbelfläche -->
+                <canvas id="scratch-canvas" class="absolute inset-0 w-full h-full z-10"></canvas>
+
+                <!-- Hinweis-Overlay vor dem ersten Rubbeln -->
+                <div id="scratch-hint" class="absolute inset-0 z-20 pointer-events-none flex items-center justify-center transition-opacity duration-300">
+                    <span class="bg-slate-900/80 backdrop-blur-md text-sky-100 px-4 py-2 rounded-full text-sm font-medium border border-sky-400/40 shadow-lg">
+                        ❄️ Eis wegrubbeln, um die Skyline aufzudecken
+                    </span>
+                </div>
+            </div>
+
+            <!-- Phase 1: Button "Stadt erkannt! Jetzt raten" -->
+            <div id="action-phase" class="pt-1">
+                <button id="guess-btn" class="w-full py-3.5 px-6 rounded-2xl font-bold text-base sm:text-lg bg-gradient-to-r from-amber-400 to-orange-500 text-slate-950 shadow-lg shadow-orange-500/20 hover:from-amber-300 hover:to-orange-400 active:scale-[0.98] transition-all">
+                    Stadt erkannt! Jetzt raten
+                </button>
+            </div>
+
+            <!-- Phase 2: 4 Antwortmöglichkeiten (anfangs versteckt) -->
+            <div id="options-phase" class="hidden space-y-3 animate-fade-in">
+                <p class="text-sm font-medium text-slate-300 text-center">Welche Metropole ist auf dem Bild zu sehen?</p>
+                <div id="options-grid" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <!-- Buttons werden per JS eingefügt -->
+                </div>
+            </div>
+
+            <!-- Phase 3: Feedback & Weiter-Button (anfangs versteckt) -->
+            <div id="feedback-phase" class="hidden space-y-4 animate-fade-in">
+                <div id="feedback-box" class="p-4 rounded-2xl border text-center">
+                    <p id="feedback-title" class="text-lg font-bold"></p>
+                    <p id="feedback-detail" class="text-sm mt-1 opacity-90"></p>
+                </div>
+                <button id="next-btn" class="w-full py-3.5 px-6 rounded-2xl font-bold text-base bg-sky-500 hover:bg-sky-400 text-slate-950 shadow-lg shadow-sky-500/20 active:scale-[0.98] transition-all">
+                    Nächste Metropole →
+                </button>
+            </div>
+
+        </section>
+
+        <!-- ENDBILDSCHIRM (ZUSAMMENFASSUNG) -->
+        <section id="summary-screen" class="hidden p-6 sm:p-8 space-y-6 animate-fade-in">
+            <div class="text-center space-y-2">
+                <span class="inline-block px-3 py-1 rounded-full text-xs font-semibold uppercase tracking-wider bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                    Runde beendet
+                </span>
+                <h2 class="text-2xl sm:text-3xl font-extrabold text-white">Dein Endergebnis</h2>
+                <div class="py-3">
+                    <span id="final-score" class="text-5xl font-black bg-gradient-to-r from-amber-300 via-yellow-400 to-orange-400 bg-clip-text text-transparent">
+                        0
+                    </span>
+                    <span class="block text-sm text-slate-400 mt-1">Gesamtpunkte</span>
+                </div>
+            </div>
+
+            <!-- Auflistung der 5 Runden -->
+            <div id="round-breakdown" class="space-y-2.5 max-h-64 overflow-y-auto pr-1">
+                <!-- Einträge werden per JS generiert -->
+            </div>
+
+            <button id="play-again-btn" class="w-full py-4 px-6 rounded-2xl font-bold text-base sm:text-lg bg-gradient-to-r from-emerald-400 to-teal-500 text-slate-950 shadow-lg shadow-emerald-500/20 hover:from-emerald-300 hover:to-teal-400 active:scale-[0.98] transition-all">
+                Neue Runde spielen (5 neue Metropolen)
+            </button>
+        </section>
+
+    </main>
+
+    <script>
+        // ==========================================
+        // DATENSATZ: 15 berühmte Metropolen (Skylines)
+        // ==========================================
+        const CITIES = [
+            {
+                name: "New York City",
+                wiki: "New_York_City",
+                image: "https://upload.wikimedia.org/wikipedia/commons/thumb/4/47/New_york_times_square-terabass.jpg/640px-New_york_times_square-terabass.jpg",
+                distractors: ["Chicago", "Toronto", "Boston"]
+            },
+            {
+                name: "Paris",
+                wiki: "Paris",
+                image: "https://upload.wikimedia.org/wikipedia/commons/thumb/4/4b/La_Tour_Eiffel_vue_de_la_Tour_Saint-Jacques.jpg/640px-La_Tour_Eiffel_vue_de_la_Tour_Saint-Jacques.jpg",
+                distractors: ["London", "Wien", "Brüssel"]
+            },
+            {
+                name: "London",
+                wiki: "London",
+                image: "https://upload.wikimedia.org/wikipedia/commons/thumb/6/67/London_Skyline_%28125508655%29.jpeg/640px-London_Skyline_%28125508655%29.jpeg",
+                distractors: ["Dublin", "Manchester", "Edinburgh"]
+            },
+            {
+                name: "Tokio",
+                wiki: "Tokyo",
+                image: "https://upload.wikimedia.org/wikipedia/commons/thumb/b/b2/Skyscrapers_of_Shinjuku_2009_January.jpg/640px-Skyscrapers_of_Shinjuku_2009_January.jpg",
+                distractors: ["Seoul", "Osaka", "Taipeh"]
+            },
+            {
+                name: "Dubai",
+                wiki: "Dubai",
+                image: "https://upload.wikimedia.org/wikipedia/commons/thumb/c/cc/Dubai_Skylines_at_night_%28Pexels_3787839%29.jpg/640px-Dubai_Skylines_at_night_%28Pexels_3787839%29.jpg",
+                distractors: ["Abu Dhabi", "Doha", "Riad"]
+            },
+            {
+                name: "Sydney",
+                wiki: "Sydney",
+                image: "https://upload.wikimedia.org/wikipedia/commons/thumb/7/7c/Sydney_Opera_House_-_Dec_2008.jpg/640px-Sydney_Opera_House_-_Dec_2008.jpg",
+                distractors: ["Melbourne", "Auckland", "Brisbane"]
+            },
+            {
+                name: "Berlin",
+                wiki: "Berlin",
+                image: "https://upload.wikimedia.org/wikipedia/commons/thumb/4/4b/Museumsinsel_Berlin_Juli_2021_1_%28cropped%29.jpg/640px-Museumsinsel_Berlin_Juli_2021_1_%28cropped%29.jpg",
+                distractors: ["Frankfurt am Main", "Hamburg", "München"]
+            },
+            {
+                name: "Singapur",
+                wiki: "Singapore",
+                image: "https://upload.wikimedia.org/wikipedia/commons/thumb/f/f9/Marina_Bay_Sands_in_the_evening_-_20101120.jpg/640px-Marina_Bay_Sands_in_the_evening_-_20101120.jpg",
+                distractors: ["Hongkong", "Kuala Lumpur", "Bangkok"]
+            },
+            {
+                name: "Hongkong",
+                wiki: "Hong_Kong",
+                image: "https://upload.wikimedia.org/wikipedia/commons/thumb/a/a4/Hong_Kong_Island_Skyline_201108.jpg/640px-Hong_Kong_Island_Skyline_201108.jpg",
+                distractors: ["Shanghai", "Shenzhen", "Singapur"]
+            },
+            {
+                name: "Rio de Janeiro",
+                wiki: "Rio_de_Janeiro",
+                image: "https://upload.wikimedia.org/wikipedia/commons/thumb/9/98/Cidade_Maravilhosa.jpg/640px-Cidade_Maravilhosa.jpg",
+                distractors: ["São Paulo", "Buenos Aires", "Lissabon"]
+            },
+            {
+                name: "Rom",
+                wiki: "Rome",
+                image: "https://upload.wikimedia.org/wikipedia/commons/thumb/d/de/Colosseo_2020.jpg/640px-Colosseo_2020.jpg",
+                distractors: ["Mailand", "Athen", "Madrid"]
+            },
+            {
+                name: "Istanbul",
+                wiki: "Istanbul",
+                image: "https://upload.wikimedia.org/wikipedia/commons/thumb/2/23/Bosphorus_Bridge_%28cropped%29.jpg/640px-Bosphorus_Bridge_%28cropped%29.jpg",
+                distractors: ["Athen", "Kairo", "Ankara"]
+            },
+            {
+                name: "San Francisco",
+                wiki: "San_Francisco",
+                image: "https://upload.wikimedia.org/wikipedia/commons/thumb/0/0c/GoldenGateBridge-001.jpg/640px-GoldenGateBridge-001.jpg",
+                distractors: ["Los Angeles", "Seattle", "Vancouver"]
+            },
+            {
+                name: "Chicago",
+                wiki: "Chicago",
+                image: "https://upload.wikimedia.org/wikipedia/commons/thumb/8/85/2010-02-19_3000x2000_chicago_skyline.jpg/640px-2010-02-19_3000x2000_chicago_skyline.jpg",
+                distractors: ["New York City", "Detroit", "Philadelphia"]
+            },
+            {
+                name: "Barcelona",
+                wiki: "Barcelona",
+                image: "https://upload.wikimedia.org/wikipedia/commons/thumb/5/56/Aerial_view_of_Barcelona%2C_Spain_%2851227309370%29_%28cropped%29.jpg/640px-Aerial_view_of_Barcelona%2C_Spain_%2851227309370%29_%28cropped%29.jpg",
+                distractors: ["Madrid", "Valencia", "Lissabon"]
+            }
+        ];
+
+        // ==========================================
+        // DOM-ELEMENTE & SPIELZUSTAND
+        // ==========================================
+        const ROUNDS_PER_GAME = 5;
+
+        const canvas = document.getElementById("scratch-canvas");
+        const ctx = canvas.getContext("2d");
+        const cityImage = document.getElementById("city-image");
+        const scratchHint = document.getElementById("scratch-hint");
+        const scratchPercentEl = document.getElementById("scratch-percent");
+        const potentialPointsEl = document.getElementById("potential-points");
+        const totalScoreEl = document.getElementById("total-score");
+        const roundIndicator = document.getElementById("round-indicator");
+        const progressBar = document.getElementById("progress-bar");
+
+        const gameScreen = document.getElementById("game-screen");
+        const summaryScreen = document.getElementById("summary-screen");
+        const actionPhase = document.getElementById("action-phase");
+        const optionsPhase = document.getElementById("options-phase");
+        const optionsGrid = document.getElementById("options-grid");
+        const feedbackPhase = document.getElementById("feedback-phase");
+        const feedbackBox = document.getElementById("feedback-box");
+        const feedbackTitle = document.getElementById("feedback-title");
+        const feedbackDetail = document.getElementById("feedback-detail");
+
+        const guessBtn = document.getElementById("guess-btn");
+        const nextBtn = document.getElementById("next-btn");
+        const playAgainBtn = document.getElementById("play-again-btn");
+        const finalScoreEl = document.getElementById("final-score");
+        const roundBreakdownEl = document.getElementById("round-breakdown");
+
+        let currentDeck = [];
+        let usedIndices = new Set();
+        let currentRoundIndex = 0;
+        let totalScore = 0;
+        let roundHistory = [];
+
+        let isScratching = false;
+        let isGuessingPhase = false;
+        let hasStartedScratching = false;
+        let scratchedPercent = 0;
+
+        /**
+         * Mischt ein Array zufällig (Fisher-Yates-Algorithmus)
+         */
+        function shuffleArray(array) {
+            const copy = [...array];
+            for (let i = copy.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [copy[i], copy[j]] = [copy[j], copy[i]];
+            }
+            return copy;
+        }
+
+        /**
+         * Startet eine neue 5er-Runde mit möglichst noch nicht gespielten Metropolen
+         */
+        function startNewGame() {
+            let availableIndices = CITIES
+                .map((_, idx) => idx)
+                .filter(idx => !usedIndices.has(idx));
+
+            if (availableIndices.length < ROUNDS_PER_GAME) {
+                usedIndices.clear();
+                availableIndices = CITIES.map((_, idx) => idx);
+            }
+
+            const selectedIndices = shuffleArray(availableIndices).slice(0, ROUNDS_PER_GAME);
+            selectedIndices.forEach(idx => usedIndices.add(idx));
+            currentDeck = selectedIndices.map(idx => CITIES[idx]);
+
+            currentRoundIndex = 0;
+            totalScore = 0;
+            roundHistory = [];
+            totalScoreEl.textContent = "0";
+
+            summaryScreen.classList.add("hidden");
+            gameScreen.classList.remove("hidden");
+
+            loadRound(0);
+        }
+
+        /**
+         * Lädt das Skyline-Bild zuverlässig über die Wikipedia-API mit Fallback
+         */
+        async function loadCityImage(city) {
+            cityImage.style.opacity = "0";
+            cityImage.src = "";
+
+            cityImage.onerror = () => {
+                cityImage.onerror = null;
+                cityImage.src = `https://placehold.co/600x450/1e293b/38bdf8?text=${encodeURIComponent("Skyline nicht verfügbar")}`;
+                cityImage.style.opacity = "1";
+            };
+            cityImage.onload = () => {
+                cityImage.style.opacity = "1";
+            };
+
+            try {
+                const res = await fetch(`https://en.wikipedia.org/api/rest_v1/page/summary/${city.wiki}`);
+                if (res.ok) {
+                    const data = await res.json();
+                    if (data.thumbnail && data.thumbnail.source) {
+                        cityImage.src = data.thumbnail.source;
+                        return;
+                    }
+                }
+            } catch (e) {
+                // Fallback auf direkte URL, falls API-Abruf fehlschlägt
+            }
+            cityImage.src = city.image;
+        }
+
+        /**
+         * Lädt das Bild und setzt die Rubbelfläche für die aktuelle Runde zurück.
+         * Wichtig: Das Eis-Canvas wird ZUERST ohne Transition deckend gezeichnet,
+         * bevor das neue Bild geladen wird, damit nichts vorher durchblitzt.
+         */
+        function loadRound(index) {
+            const city = currentDeck[index];
+
+            isScratching = false;
+            isGuessingPhase = false;
+            hasStartedScratching = false;
+            scratchedPercent = 0;
+
+            roundIndicator.textContent = `Bild ${index + 1} von ${ROUNDS_PER_GAME}`;
+            progressBar.style.width = `${((index + 1) / ROUNDS_PER_GAME) * 100}%`;
+            scratchPercentEl.textContent = "0%";
+            updatePotentialPoints(0);
+
+            // Canvas sofort ohne Transition wieder deckend machen
+            canvas.style.transition = "none";
+            canvas.style.opacity = "1";
+            canvas.classList.remove("canvas-disabled");
+            initScratchCanvas();
+            void canvas.offsetWidth; // Reflow erzwingen
+            canvas.style.transition = "opacity 0.6s ease-out";
+
+            scratchHint.classList.remove("opacity-0");
+
+            actionPhase.classList.remove("hidden");
+            optionsPhase.classList.add("hidden");
+            feedbackPhase.classList.add("hidden");
+
+            loadCityImage(city);
+        }
+
+        /**
+         * Zeichnet einen einzelnen 6-zackigen Eiskristall auf das Canvas
+         */
+        function drawIceCrystal(x, y, radius, alpha) {
+            ctx.save();
+            ctx.translate(x, y);
+            ctx.rotate(Math.random() * Math.PI);
+            ctx.strokeStyle = `rgba(255, 255, 255, ${alpha})`;
+            ctx.lineWidth = Math.max(1, radius * 0.08);
+            ctx.lineCap = "round";
+
+            for (let i = 0; i < 6; i++) {
+                ctx.rotate(Math.PI / 3);
+                // Hauptast
+                ctx.beginPath();
+                ctx.moveTo(0, 0);
+                ctx.lineTo(0, -radius);
+                ctx.stroke();
+
+                // Kleine Seitenäste
+                const branchPos = radius * 0.55;
+                const branchLen = radius * 0.3;
+                ctx.beginPath();
+                ctx.moveTo(0, -branchPos);
+                ctx.lineTo(-branchLen * 0.7, -branchPos - branchLen * 0.7);
+                ctx.moveTo(0, -branchPos);
+                ctx.lineTo(branchLen * 0.7, -branchPos - branchLen * 0.7);
+                ctx.stroke();
+            }
+            ctx.restore();
+        }
+
+        /**
+         * Initialisiert die frostige Eiskristall-Rubbelfläche auf dem Canvas
+         */
+        function initScratchCanvas() {
+            const rect = canvas.parentElement.getBoundingClientRect();
+            const width = Math.floor(rect.width || canvas.parentElement.clientWidth || 400);
+            const height = Math.floor(rect.height || canvas.parentElement.clientHeight || 300);
+
+            if (width <= 0 || height <= 0) return;
+
+            canvas.width = width;
+            canvas.height = height;
+
+            ctx.globalCompositeOperation = "source-over";
+
+            // Eisiger Blau-Weiß-Gradient
+            const gradient = ctx.createLinearGradient(0, 0, canvas.width, canvas.height);
+            gradient.addColorStop(0, "#bae6fd");
+            gradient.addColorStop(0.5, "#e0f2fe");
+            gradient.addColorStop(1, "#7dd3fc");
+            ctx.fillStyle = gradient;
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // Kristalline Frost-Scherben im Hintergrund
+            for (let i = 0; i < 45; i++) {
+                const x = Math.random() * canvas.width;
+                const y = Math.random() * canvas.height;
+                const size = 20 + Math.random() * 50;
+                ctx.fillStyle = `rgba(255, 255, 255, ${0.08 + Math.random() * 0.14})`;
+                ctx.beginPath();
+                ctx.moveTo(x, y);
+                ctx.lineTo(x + (Math.random() - 0.5) * size, y + (Math.random() - 0.5) * size);
+                ctx.lineTo(x + (Math.random() - 0.5) * size, y + (Math.random() - 0.5) * size);
+                ctx.closePath();
+                ctx.fill();
+            }
+
+            // Eiskristalle über die gesamte Fläche verteilen
+            const crystalCount = Math.floor((canvas.width * canvas.height) / 3200);
+            for (let i = 0; i < crystalCount; i++) {
+                const x = Math.random() * canvas.width;
+                const y = Math.random() * canvas.height;
+                const radius = 8 + Math.random() * 16;
+                const alpha = 0.35 + Math.random() * 0.5;
+                drawIceCrystal(x, y, radius, alpha);
+            }
+        }
+
+        /**
+         * Berechnet mögliche Punkte basierend auf dem freigerubbelten Anteil
+         */
+        function calculatePotentialPoints(percent) {
+            return Math.max(100, Math.round(1000 - percent * 9));
+        }
+
+        function updatePotentialPoints(percent) {
+            const pts = calculatePotentialPoints(percent);
+            potentialPointsEl.textContent = `+${pts}`;
+        }
+
+        /**
+         * Rubbelt an der aktuellen Pointer-Position
+         */
+        function scratchAt(clientX, clientY) {
+            if (isGuessingPhase) return;
+
+            if (canvas.width === 0 || canvas.height === 0) {
+                initScratchCanvas();
+            }
+
+            if (!hasStartedScratching) {
+                hasStartedScratching = true;
+                scratchHint.classList.add("opacity-0");
+            }
+
+            const rect = canvas.getBoundingClientRect();
+            if (rect.width === 0 || rect.height === 0) return;
+
+            const x = ((clientX - rect.left) / rect.width) * canvas.width;
+            const y = ((clientY - rect.top) / rect.height) * canvas.height;
+
+            ctx.globalCompositeOperation = "destination-out";
+            ctx.beginPath();
+            ctx.arc(x, y, 24, 0, Math.PI * 2);
+            ctx.fill();
+
+            updateScratchedPercentage();
+        }
+
+        /**
+         * Berechnet exakt, wie viel Prozent des Canvas freigerubbelt wurden
+         */
+        function updateScratchedPercentage() {
+            if (canvas.width === 0 || canvas.height === 0) return;
+
+            const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+            const pixels = imageData.data;
+            let transparentPixels = 0;
+            const step = 16; // Performance-Optimierung: jeden 4. Pixel prüfen (4 * 4 = 16)
+            const totalSampled = pixels.length / step;
+
+            for (let i = 3; i < pixels.length; i += step) {
+                if (pixels[i] < 128) {
+                    transparentPixels++;
+                }
+            }
+
+            scratchedPercent = Math.min(100, Math.round((transparentPixels / totalSampled) * 100));
+            scratchPercentEl.textContent = `${scratchedPercent}%`;
+            updatePotentialPoints(scratchedPercent);
+        }
+
+        // Pointer-Events für Maus & Touch
+        canvas.addEventListener("pointerdown", (e) => {
+            if (isGuessingPhase) return;
+            isScratching = true;
+            canvas.setPointerCapture(e.pointerId);
+            scratchAt(e.clientX, e.clientY);
+        });
+
+        canvas.addEventListener("pointermove", (e) => {
+            if (!isScratching || isGuessingPhase) return;
+            scratchAt(e.clientX, e.clientY);
+        });
+
+        canvas.addEventListener("pointerup", () => {
+            isScratching = false;
+        });
+
+        canvas.addEventListener("pointercancel", () => {
+            isScratching = false;
+        });
+
+        /**
+         * Phase 2: Spieler klickt auf "Person erkannt! Jetzt raten"
+         */
+        guessBtn.addEventListener("click", () => {
+            isGuessingPhase = true;
+            canvas.classList.add("canvas-disabled");
+            scratchHint.classList.add("opacity-0");
+
+            actionPhase.classList.add("hidden");
+            optionsPhase.classList.remove("hidden");
+
+            renderOptions();
+        });
+
+        /**
+         * Zeigt die 4 Antwortmöglichkeiten an
+         */
+        function renderOptions() {
+            const city = currentDeck[currentRoundIndex];
+            const options = shuffleArray([city.name, ...city.distractors]);
+
+            optionsGrid.innerHTML = "";
+            options.forEach(optionName => {
+                const btn = document.createElement("button");
+                btn.textContent = optionName;
+                btn.className = "py-3.5 px-4 rounded-xl font-semibold text-sm sm:text-base bg-slate-800 hover:bg-slate-700 border border-slate-600/80 text-slate-100 transition-all active:scale-[0.98]";
+                btn.addEventListener("click", () => handleAnswer(optionName, city.name));
+                optionsGrid.appendChild(btn);
+            });
+        }
+
+        /**
+         * Wertet die gewählte Antwort aus und vergibt/zieht Punkte ab
+         */
+        function handleAnswer(selectedName, correctName) {
+            const isCorrect = selectedName === correctName;
+            let pointsDelta = 0;
+
+            if (isCorrect) {
+                pointsDelta = calculatePotentialPoints(scratchedPercent);
+                feedbackBox.className = "p-4 rounded-2xl border bg-emerald-500/15 border-emerald-500/40 text-emerald-200 text-center";
+                feedbackTitle.textContent = `Richtig! Das ist ${correctName}.`;
+                feedbackDetail.textContent = `Du erhältst +${pointsDelta} Punkte (${scratchedPercent}% freigerubbelt).`;
+            } else {
+                pointsDelta = -(200 + Math.round(scratchedPercent * 3));
+                feedbackBox.className = "p-4 rounded-2xl border bg-rose-500/15 border-rose-500/40 text-rose-200 text-center";
+                feedbackTitle.textContent = `Leider falsch! Es ist ${correctName}.`;
+                feedbackDetail.textContent = `Punktabzug: ${pointsDelta} Punkte (${scratchedPercent}% freigerubbelt).`;
+            }
+
+            totalScore += pointsDelta;
+            totalScoreEl.textContent = totalScore;
+
+            roundHistory.push({
+                name: correctName,
+                scratched: scratchedPercent,
+                isCorrect,
+                points: pointsDelta
+            });
+
+            // Gesamtes Bild aufdecken
+            canvas.style.opacity = "0";
+
+            optionsPhase.classList.add("hidden");
+            feedbackPhase.classList.remove("hidden");
+
+            if (currentRoundIndex === ROUNDS_PER_GAME - 1) {
+                nextBtn.textContent = "Ergebnis anzeigen →";
+            } else {
+                nextBtn.textContent = "Nächste Metropole →";
+            }
+        }
+
+        /**
+         * Weiter zur nächsten Person oder zum Endbildschirm
+         */
+        nextBtn.addEventListener("click", () => {
+            currentRoundIndex++;
+            if (currentRoundIndex < ROUNDS_PER_GAME) {
+                loadRound(currentRoundIndex);
+            } else {
+                showSummary();
+            }
+        });
+
+        /**
+         * Zeigt die Zusammenfassung nach 5 Bildern an
+         */
+        function showSummary() {
+            gameScreen.classList.add("hidden");
+            summaryScreen.classList.remove("hidden");
+
+            finalScoreEl.textContent = totalScore;
+            roundBreakdownEl.innerHTML = "";
+
+            roundHistory.forEach((item, idx) => {
+                const row = document.createElement("div");
+                row.className = "flex items-center justify-between p-3 rounded-xl bg-slate-800/70 border border-slate-700/60 text-sm";
+                
+                const statusBadge = item.isCorrect
+                    ? `<span class="text-emerald-400 font-bold">+${item.points} Pkt.</span>`
+                    : `<span class="text-rose-400 font-bold">${item.points} Pkt.</span>`;
+
+                row.innerHTML = `
+                    <div class="flex items-center gap-3">
+                        <span class="w-6 h-6 rounded-full bg-slate-700 flex items-center justify-center text-xs font-bold text-slate-300">${idx + 1}</span>
+                        <div>
+                            <p class="font-semibold text-slate-100">${item.name}</p>
+                            <p class="text-xs text-slate-400">${item.scratched}% freigerubbelt</p>
+                        </div>
+                    </div>
+                    ${statusBadge}
+                `;
+                roundBreakdownEl.appendChild(row);
+            });
+        }
+
+        playAgainBtn.addEventListener("click", startNewGame);
+
+        // Spiel beim Laden starten
+        window.addEventListener("load", startNewGame);
+    </script>
+</body>
+</html>
